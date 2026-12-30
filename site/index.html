@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>リンク棚 | RSS Reader</title>
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="M8 7v18m6-18v18m5-17 5 16" stroke="#fff" stroke-width="3"/>
+        </svg>
+        リンク棚
+      </h1>
+      <span>PUBLIC RSS</span>
+    </header>
+    <noscript>検索には JavaScript が必要です。</noscript>
+    <form id="search" role="search" autocomplete="off">
+      <fieldset disabled>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="keyword" checked>キーワード</label>
+          <label><input type="radio" name="mode" value="semantic">意味で探す</label>
+        </div>
+        <div class="query">
+          <input id="query" type="search" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" aria-label="記事を検索" placeholder="タイトル・タグ・配信元" enterkeyhint="search">
+          <button id="go" type="submit">検索</button>
+        </div>
+        <p id="hint" hidden>初回の検索時に Hugging Face からモデルなど約150MBを取得します。検索語は端末の外に送信しません。</p>
+        <div class="filters">
+          <select id="source" aria-label="配信元"><option value="">全配信元</option></select>
+          <select id="tag" aria-label="タグ"><option value="">全タグ</option></select>
+          <label><input id="body" type="checkbox">本文ありのみ</label>
+          <button id="clear" type="button">リセット</button>
+        </div>
+      </fieldset>
+    </form>
+    <div id="status" role="status">記事を読み込んでいます…</div>
+    <div class="stats" hidden>
+      <strong id="count" aria-live="polite"></strong><span id="order"></span>
+    </div>
+    <section id="results" aria-label="記事一覧"></section>
+    <button id="more" hidden>もっと見る</button>
+    <footer>
+      <strong>検索の対象</strong>
+      <p>キーワードはタイトル・配信元・タグの部分一致です。スペースで区切ると、すべての語を含む記事に絞れます。</p>
+      <p>「意味で探す」は記事を内容が近い順に並べます。「本文」は記事の冒頭最大2,400文字、「RSS」は配信された内容を使います。どちらも取得できない場合は「タイトル」と表示します。いずれもタグがあれば検索に含めます。</p>
+    </footer>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
