@@ -35,13 +35,26 @@ export function readCatalog(db) {
   }));
 }
 
-export function selectArticles(articles, { query = '', tag, source, bodyOnly, scores }) {
+// Metadata-only clients may still have the previous SQLite snapshot cached.
+export function readTerms(db, articles) {
+  if (!db.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexical_meta'").length) return null;
+  const byId = new Map(articles.map(article => [article.id, article]));
+  for (const article of articles) article.terms = new Set();
+  const [rows] = db.exec('SELECT article_id, lower(hex(digest)) FROM article_terms');
+  for (const [id, hash] of rows?.values ?? []) byId.get(id)?.terms.add(hash);
+  return db.exec('SELECT salt FROM lexical_meta')[0].values[0][0];
+}
+
+export function selectArticles(articles, { query = '', tag, source, bodyOnly, scores, groups }) {
   const words = normalize(query).trim().split(/\s+/);
   const selected = articles.filter((article) =>
     (!tag || article.tags.includes(tag)) &&
     (!source || article.source === source) &&
     (!bodyOnly || article.basis === 'body') &&
-    (scores ? scores.has(article.id) : words.every((word) => article.keywords.includes(word)))
+    (scores ? scores.has(article.id) : words.every((word, i) =>
+      article.keywords.includes(word) ||
+      (groups?.[i]?.length && groups[i].every(hash => article.terms.has(hash)))
+    ))
   );
   if (scores) selected.sort((a, b) => scores.get(b.id) - scores.get(a.id));
   return selected;

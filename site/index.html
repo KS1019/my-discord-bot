@@ -30,6 +30,7 @@
           <input id="query" type="search" maxlength="300" spellcheck="false" autocorrect="off" autocapitalize="none" aria-label="記事を検索" placeholder="タイトル・タグ・配信元" enterkeyhint="search">
           <button id="go" type="submit">検索</button>
         </div>
+        <p id="lexical-hint" hidden>入力中はタイトル・タグ・配信元で絞り込み。「検索」で本文・RSS の語句も探せます。日本語の初回検索時に Lindera の辞書など約18MBを読み込みます。</p>
         <p id="hint" hidden>初回の検索時に Hugging Face からモデルなど約150MBを取得します。検索語は端末の外に送信しません。</p>
         <div class="filters">
           <select id="source" aria-label="配信元"><option value="">全配信元</option></select>
@@ -47,8 +48,9 @@
     <button id="more" hidden>もっと見る</button>
     <footer>
       <strong>検索の対象</strong>
-      <p>キーワードはタイトル・配信元・タグの部分一致です。スペースで区切ると、すべての語を含む記事に絞れます。</p>
+      <p>キーワードはタイトル・配信元・タグの部分一致に加え、検索時には日本語を単語に分けて活用形をそろえます。例：「減らす」で「減らした」も一致。スペースで区切るとすべての語を含む記事に絞れます。</p>
       <p>「意味で探す」は記事を内容が近い順に並べます。「本文」は記事の冒頭最大2,400文字、「RSS」は配信された内容を使います。どちらも取得できない場合は「タイトル」と表示します。いずれもタグがあれば検索に含めます。</p>
+      <p>本文はリンク先でお読みください。<a href="./lindera-license.txt">Lindera・IPADIC ライセンス</a></p>
     </footer>
   </main>
   <script type="module" src="./src/main.js"></script>

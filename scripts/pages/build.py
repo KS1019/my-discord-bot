@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import secrets
 import sqlite3
 import subprocess
 import tempfile
@@ -135,42 +136,59 @@ def public_feeds(lines):
 
 
 def collect(lines, client):
-    result = {}
+    result = []
+    seen = set()
     for line in lines:
         url = line.strip()
         if not url or url.startswith("#"):
             continue
+        host = "invalid feed"
         try:
-            base, headers, xml = client.get(fetch.clean_url(url))
+            url = fetch.clean_url(url)
+            host = urlsplit(url).hostname
+            base, headers, xml = client.get(url)
             fetch.enforce_directives(headers.get("x-robots-tag", ""))
             feed = list(entries(base, xml))
-        except fetch.DOWNLOAD_ERRORS:
-            print("Skipped unavailable or restricted feed")
+        except fetch.Restricted as exc:
+            print(f"{host}: skipped ({exc})")
             continue
-        added = 0
+        except fetch.DOWNLOAD_ERRORS:
+            print(f"{host}: skipped (unavailable)")
+            continue
+        counts = {"body": 0, "feed": 0, "title": 0, "limited": 0, "skipped": 0}
+        attempts = 0
         for row in feed:
-            if row.url in result:
+            if attempts >= MAX_PER_FEED or len(result) >= MAX_ARTICLES:
+                break
+            if row.url in seen:
                 continue
+            seen.add(row.url)
+            attempts += 1
             try:
                 fetch.public_ip(urlsplit(row.url).hostname)
             except fetch.DOWNLOAD_ERRORS:
+                counts["skipped"] += 1
                 continue
             try:
                 _, headers, data = client.get(row.url)
                 text = article_text(data, headers)
                 if text:
                     row.indexed_from, row.text = "body", text
+            except fetch.CrawlLimited:
+                # Index only the public feed's own metadata, never a mirrored copy.
+                row.indexed_from, row.text = "title", ""
+                counts["limited"] += 1
             except fetch.Restricted:
+                counts["skipped"] += 1
                 continue
             except fetch.DOWNLOAD_ERRORS:
                 pass
-            result[row.url] = row
-            added += 1
-            if len(result) >= MAX_ARTICLES:
-                return list(result.values())
-            if added >= MAX_PER_FEED:
-                break
-    return list(result.values())
+            result.append(row)
+            counts[row.indexed_from] += 1
+        print(f"{host}:", " ".join(f"{key}={n}" for key, n in counts.items()))
+        if len(result) >= MAX_ARTICLES:
+            break
+    return result
 
 
 def passages(article_id, row):
@@ -186,6 +204,18 @@ def passages(article_id, row):
 def encode(items, path):
     subprocess.run(["node", str(Path(__file__).with_name("embed.mjs")), str(path)],
                    input=json.dumps(items).encode(), cwd=ROOT, check=True, timeout=900)
+
+
+def index_terms(db, rows):
+    salt = secrets.token_hex(16)
+    documents = ["\n".join([r.title, r.source, *r.tags, r.text]) for r in rows]
+    run = subprocess.run(["node", str(Path(__file__).with_name("lexical.mjs"))],
+                         input=json.dumps({"salt": salt, "documents": documents}).encode(),
+                         stdout=subprocess.PIPE, cwd=ROOT, check=True, timeout=120)
+    db.execute("INSERT INTO lexical_meta VALUES (?)", (salt,))
+    for article_id, hashes in zip(range(1, len(rows) + 1), json.loads(run.stdout), strict=True):
+        db.executemany("INSERT INTO article_terms VALUES (?, ?)",
+                       ((article_id, bytes.fromhex(h)) for h in hashes))
 
 
 def export(rows, output, encoder=encode):
@@ -205,7 +235,11 @@ def export(rows, output, encoder=encode):
                     indexed_from TEXT NOT NULL CHECK(indexed_from IN ('body','feed','title')));
                 CREATE TABLE article_tags(article_id INTEGER, tag TEXT,
                     PRIMARY KEY(article_id,tag)) WITHOUT ROWID;
+                CREATE TABLE lexical_meta(salt TEXT NOT NULL);
+                CREATE TABLE article_terms(article_id INTEGER, digest BLOB CHECK(length(digest)=16),
+                    PRIMARY KEY(article_id,digest)) WITHOUT ROWID;
             """)
+            index_terms(db, rows)
             for i, row in enumerate(rows, start=1):
                 db.execute("INSERT INTO articles VALUES (?, ?, ?, ?, ?, NULL, ?)",
                            (i, row.url, row.title, row.source, row.published_at, row.indexed_from))

@@ -1,6 +1,6 @@
 import initSqlJs from 'sql.js';
 import wasmURL from 'sql.js/dist/sql-wasm-browser.wasm?url';
-import { readCatalog, selectArticles } from './catalog.js';
+import { readCatalog, readTerms, selectArticles } from './catalog.js';
 import { checksum } from './semantic.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +14,7 @@ const basisLabel = { body: '本文', feed: 'RSS', title: 'タイトル' };
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 let articles, snapshot, selection, scores, worker;
+let salt, groups, keywordWorker;
 let shown = 0;
 let pending = false;
 
@@ -70,13 +71,17 @@ function render() {
     source: $('source').value,
     tag: $('tag').value,
     bodyOnly: $('body').checked,
-    scores,
+    scores, groups,
   });
   $('count').textContent = selection.length.toLocaleString('ja-JP') + ' 件';
   $('order').textContent = scores ? '関連度順' : '新着順';
   results.replaceChildren();
-  if (!selection.length) results.append(element('p', articles.length ?
-    '該当する記事がありません。検索語や絞り込みを変えてみてください。' : '記事はまだありません。', 'empty'));
+  if (!selection.length) {
+    const preview = salt && mode.value === 'keyword' && query.value.trim() && !groups;
+    const message = preview ? 'タイトル・タグ・配信元に一致なし。「検索」で本文・RSS も探せます。'
+      : '該当する記事がありません。検索語や絞り込みを変えてみてください。';
+    results.append(element('p', articles.length ? message : '記事はまだありません。', 'empty'));
+  }
   shown = 0;
   appendPage();
 }
@@ -91,44 +96,53 @@ function setPending(value, message) {
 function stopWorker() {
   worker?.terminate();
   worker = undefined;
+  keywordWorker?.terminate();
+  keywordWorker = undefined;
 }
 
 function changeMode() {
   if (pending) stopWorker();
-  scores = undefined;
+  scores = groups = undefined;
   const semantic = mode.value === 'semantic';
   $('hint').hidden = !semantic;
-  query.placeholder = semantic ? '例：メモリ消費を減らす方法' : 'タイトル・タグ・配信元';
+  $('lexical-hint').hidden = semantic || !salt;
+  query.placeholder = semantic ? '例：メモリ消費を減らす方法' : salt ? '例：メモリを減らす' : 'タイトル・タグ・配信元';
   setPending(false, '');
   render();
 }
 
 function fallback() {
   stopWorker();
+  const semantic = mode.value === 'semantic';
   mode.value = 'keyword';
   changeMode();
-  $('status').textContent = '意味検索を利用できないため、キーワード検索に戻しました。';
+  $('status').textContent = semantic ? '意味検索を利用できないため、キーワード検索に戻しました。'
+    : '本文検索を利用できないため、タイトル・タグ・配信元のみで検索しました。';
 }
 
 form.onsubmit = (event) => {
   event.preventDefault();
   if (pending) return;
-  if (mode.value !== 'semantic' || !query.value.trim()) {
+  const semantic = mode.value === 'semantic';
+  if (!query.value.trim() || (!semantic && !salt)) {
     render();
     return;
   }
   try {
     setPending(true, '検索データを確認しています…');
-    worker ??= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.onerror = fallback;
-    worker.onmessage = ({ data }) => {
+    const active = semantic
+      ? (worker ??= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }))
+      : (keywordWorker ??= new Worker(new URL('./keyword-worker.js', import.meta.url), { type: 'module' }));
+    active.onerror = fallback;
+    active.onmessage = ({ data }) => {
       if (data.failed) return fallback();
       if (data.status) return setPending(true, data.status);
       scores = data.scores;
-      setPending(false, '');
+      groups = data.groups;
+      setPending(false, groups ? '本文・RSS の語句も検索しました。' : '');
       render();
     };
-    worker.postMessage({ base: base.href, digest: snapshot, query: query.value });
+    active.postMessage({ base: base.href, digest: snapshot, query: query.value, salt });
   } catch {
     fallback();
   }
@@ -143,7 +157,7 @@ $('clear').onclick = () => {
   changeMode();
 };
 query.oninput = () => {
-  scores = undefined;
+  scores = groups = undefined;
   $('status').textContent = '';
   render();
 };
@@ -166,6 +180,7 @@ async function load() {
   const db = new SQL.Database(bytes);
   try {
     articles = readCatalog(db);
+    salt = readTerms(db, articles);
   } finally {
     db.close();
   }

@@ -38,12 +38,12 @@ select { padding: 0 10px; height: 40px; max-width: 26%; min-width: 0; text-overf
 .filters label { gap: 6px; min-height: 38px; }
 [type=checkbox] { accent-color: var(--blue); width: 17px; height: 17px; }
 #clear { margin-left: auto; padding: 8px 0; color: var(--muted); }
-#hint, #status:not(:empty), footer { font-size: 13px; line-height: 1.7; }
-#status:not(:empty), #hint { margin-top: 12px; }
+:is(#hint, #lexical-hint), #status:not(:empty), footer { font-size: 13px; line-height: 1.7; }
+#status:not(:empty), :is(#hint, #lexical-hint) { margin-top: 12px; }
 #status { color: var(--blue); }
 .stats { padding: 34px 0 12px; border-bottom: 2px solid #17212c; }
 .stats strong { font-size: 15px; font-variant-numeric: tabular-nums; }
-.stats span, #hint, time, footer, .empty { color: var(--muted); }
+.stats span, :is(#hint, #lexical-hint), time, footer, .empty { color: var(--muted); }
 .stats span { font-size: 13px; }
 article { padding: 22px 0; border-bottom: 1px solid var(--faint); overflow-wrap: anywhere; }
 .meta { gap: 12px; font-size: 13px; }

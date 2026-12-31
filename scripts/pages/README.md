@@ -22,7 +22,7 @@ node --test scripts/pages/test_embed.mjs
 PAGES_TEST_ENCODER=1 .venv/bin/python -m unittest discover -s scripts/pages -v
 ```
 
-The first Python suite is offline and skips real inference. It checks RSS and
+The first Python suite uses the real local Lindera tokenizer via Node and skips E5 inference. It checks RSS and
 Atom, category deduplication, redirects, private DNS, robots, body extraction,
 fallback, overlapping chunks, and the three-file public output including a scan
 for fixture body text. The Node test downloads the pinned multilingual model
@@ -59,27 +59,61 @@ HF_CACHE="$PWD/build/hf" npm --prefix site run test:browser
 
 The browser test intercepts network requests and serves fixtures; it does not
 read live feeds or publish the site. Without `HF_CACHE`, it tests navigation,
-tag and source data, unavailable model handling and mismatched snapshots.
+tag and source data, a Japanese body-only hit via IPADIC, technical identifiers,
+dictionary download failure, unavailable model handling and mismatched snapshots.
 With the local cache it also runs a real query in the WASM worker to retrieve
 an English passage using Japanese.
 
+## How keyword search works
+
+- While typing, filter titles, publisher names and feed tags by substring.
+  Press Search or Enter to include terms in the permitted text. The browser
+  searches locally; queries are not sent to publishers or any search service.
+- The builder and browser share `site/src/lexical.js` and the pinned
+  `lindera-wasm-ipadic-web` 2.3.4 package. Its dictionary and module (~18 MB)
+  load from Pages in a worker only on a submitted Japanese query. A failed
+  download falls back to the metadata filter. Plain ASCII needs no dictionary.
+- Normalize width and case (NFKC, lowercase), preserve technical identifiers
+  like `HTTP_408`, `CI/CD` and `C++`, and use IPADIC base forms for Japanese
+  (e.g. `減らした` matches `減らす`). Skip particles, auxiliaries and symbols.
+  Each space-separated group must match a substring of the metadata or all
+  its indexed terms, in any order. This is not a phrase or substring index
+  of the article. Matching links stay in newest-first order.
+- The public SQLite file holds a fresh random salt per snapshot and a set of
+  16-byte SHA-256 prefixes of `salt:term` per article. No term strings, offsets,
+  frequencies or order are stored for bodies. These are **not secrets**:
+  anyone with the index can check guessed terms for membership. Do not index
+  private or restricted material. Each link opens the original publication.
+
 ## Scope and limits
 
-- Up to 15 distinct entries per feed and 150 total per build, in feed order.
-  This is not a historical archive. Unavailable feeds are skipped and an
-  empty snapshot fails the build rather than replacing the last deployment.
+- Try up to 15 distinct links per feed (even if some opt out), publish up to
+  150 total in feed order. This is not a historical archive. An empty snapshot
+  fails the build rather than replacing the last deployment. Logs give each
+  registered feed host's skip reason or coverage counts, not article URLs or
+  content. `limited` counts the subset of `title` entries affected by crawl limits.
 - Registered HTTP and feed URLs are upgraded to HTTPS. Only port 443 and
   public DNS answers are used, with a pinned address and hostname-verified
   TLS per request. Standard tracking keys and fragments are removed. Only
   numeric article IDs, YouTube video IDs and eight-character public IDs at
   developer.apple.com/news/ are retained; other query
-  strings, embedded credentials and suspicious action paths are skipped.
-- Robots policies are checked per host, including redirects. Missing policies
-  (404/410) are allowed; access denial, policy lookup failure, excessive crawl
-  delays, oversized downloads, unsupported encodings and restricted pages do
-  not yield article text. Explicit robots denial, HTTP access restrictions
-  (401, 403, 451), and noindex/noai hints skip the record entirely, including
-  fallback. Never bypass login, paywalls or access controls.
+  strings, embedded credentials, ambiguous paths (dot segments, nested escapes
+  or repeated or encoded slashes), and suspicious action paths are skipped.
+- Check robots.txt per HTTPS host, including redirects. A 404/410 means no
+  policy. Otherwise, if the policy can't be checked, skip the record. Honor
+  Crawl-delay and Request-rate, spacing requests by at least one second after
+  the last response. Round fractional Crawl-delay up. Allow waits up to 30s
+  (e.g. Hacker News) without truncation. Per build and host, allow one policy
+  lookup and at most 16 requests including feeds and redirects, with a 60s
+  total interval budget. Never retry a URL within a build. Pause the host for
+  the rest of the build on 429, 503 or Retry-After, including on robots.txt.
+- Never index a denied feed. Skip the entire record for noindex/noai and
+  similar directives, inaccessible or unsafe redirects, or article HTTP 4xx
+  responses other than 429 (also stop contacting that host for 401/403/451).
+  If a **direct article** is disallowed by robots.txt, returns HTTP 5xx, or
+  is rate/budget limited, only the independently permitted feed's
+  link, title, source, date and categories are eligible (`title`); discard
+  even the RSS summary/content. No alternate fetches, login or paywall bypass.
 - Visible UTF-8 article text is preferred over main text and paragraph-level
   fallback. This heuristic does not execute JavaScript or compute CSS.
   The searchable basis is recorded as `body`, `feed` (RSS/Atom description or
@@ -91,7 +125,8 @@ an English passage using Japanese.
   The builder and browser share `site/src/model.js` and Transformers.js 3.8.1.
   Prefixes are `passage: ` for indexed chunks and `query: ` for browser input.
 - Only `site/dist/` is packaged. In `data/`, `articles.sqlite` contains
-  titles, URLs, sources, optional dates, provenance and RSS categories.
+  titles, URLs, sources, optional dates, provenance, RSS categories and the
+  term membership index above.
   The reserved summary is NULL, not an article excerpt. `vectors.f32`
   contains one 384-dimensional little-endian Float32 vector per window.
   `semantic.json` lists model settings, per-window article IDs, and digests
@@ -116,7 +151,8 @@ article bodies, also with zero categories. Coverage varies with publisher polici
 Only after reviewing the public feed list and build, enable **Settings → Pages
 → Source: GitHub Actions**. Run **Actions → Public RSS library** on main with
 **Deploy** unchecked first to inspect the one-day artifact. Check the output
-contains only `index.html`, compiled JS/CSS/Wasm under `assets/`, and the three
+contains only `index.html`, `lindera-license.txt`, compiled JS/CSS/Wasm under
+`assets/`, and the three
 files above. To deploy, rerun with **Deploy** checked. Each run reads fresh
 feeds, so it is not an exact replay of an earlier build. Protect the
 `github-pages` environment with reviewer approval if the exact artifact must

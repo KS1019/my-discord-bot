@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
+    "lindera-wasm-ipadic-web": "2.3.4",
     "sql.js": "1.17.0"
   },
   "devDependencies": {
