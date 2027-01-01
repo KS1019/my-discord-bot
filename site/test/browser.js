@@ -30,11 +30,21 @@ async function passageVectors(index) {
 
 test('built Pages subpath: mobile/desktop, tags, local keywords, worker & fallback', async (t) => {
   const db = await fixtureDB();
+  // Known term memberships for the non-public text "メモリの消費を減らした。 HTTP_408".
+  // Independent from the builder, to catch divergence in the worker or digest format.
+  const salt = '01'.repeat(16);
+  db.run('CREATE TABLE lexical_meta (salt TEXT); CREATE TABLE article_terms (article_id INTEGER, digest BLOB)');
+  db.run('INSERT INTO lexical_meta VALUES (?)', [salt]);
+  for (const term of ['メモリ', '消費', '減らす', 'http_408']) {
+    const digest = await checksum(new TextEncoder().encode(salt + ':' + term));
+    db.run('INSERT INTO article_terms VALUES (10, ?)', [Buffer.from(digest.slice(0, 32), 'hex')]);
+  }
   let sqlite = Buffer.from(db.export());
   db.close();
   const index = { ...manifest, articles_sha256: await checksum(sqlite), vectors_sha256: await checksum(vectors) };
   const remote = 'https://huggingface.co/' + index.model + '/resolve/' + index.revision + '/';
   let real;
+  let blockDictionary = false;
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 375, height: 810 } });
@@ -47,6 +57,7 @@ test('built Pages subpath: mobile/desktop, tags, local keywords, worker & fallba
     urls.push(url);
     if (!url.startsWith(root)) return route.abort();
     const name = url.slice(root.length);
+    if (blockDictionary && name.startsWith('assets/lindera_wasm_bg-')) return route.abort();
     if (name === 'data/articles.sqlite') return route.fulfill({ body: sqlite });
     if (name === 'data/semantic.json') return route.fulfill({ json: index });
     if (name === 'data/vectors.f32') return route.fulfill({ body: Buffer.from((real || vectors).buffer) });
@@ -65,6 +76,34 @@ test('built Pages subpath: mobile/desktop, tags, local keywords, worker & fallba
   assert.equal(await page.locator('article script').count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
   const query = page.getByRole('searchbox');
+  await query.fill('ＨＴＴＰ＿４０８');
+  await page.getByText(/「検索」で本文・RSS も探せます/).waitFor();
+  assert.equal(await links.count(), 0);
+  await query.press('Enter');
+  await links.first().waitFor();
+  assert.equal(await links.first().textContent(), 'Inside the runtime');
+  assert.ok(urls.every(url => !url.includes('lindera_wasm_bg')));
+  blockDictionary = true;
+  await query.fill('実践');
+  await query.press('Enter');
+  await page.getByText(/本文検索を利用できない/).waitFor();
+  assert.equal(await links.count(), 1);
+  assert.equal(await links.first().textContent(), 'Swift の実践');
+  blockDictionary = false;
+  await query.fill('メモリの消費を減らす ＨＴＴＰ＿４０８');
+  await query.press('Enter');
+  await links.first().waitFor();
+  assert.equal(await links.count(), 1);
+  assert.equal(await links.first().getAttribute('href'), 'https://example.org/runtime');
+  assert.ok(urls.some(url => url.startsWith(root + 'assets/lindera_wasm_bg-')));
+  assert.ok(urls.every(url => !url.includes(encodeURIComponent('メモリ'))));
+  await page.getByLabel('配信元').selectOption('Mobile');
+  assert.equal(await links.count(), 0);
+  await page.getByRole('button', { name: 'リセット' }).click();
+  await query.fill('メモリ HTTP_409');
+  await query.press('Enter');
+  await page.getByText(/本文・RSS の語句も検索しました/).waitFor();
+  assert.equal(await links.count(), 0);
   await query.fill('自動化');
   assert.equal(await links.count(), 1);
   await page.getByRole('button', { name: 'CI/CD', exact: true }).click();

@@ -56,8 +56,10 @@ jobs:
           npm --prefix site run build
           .venv/bin/python scripts/pages/build.py
           test -f site/dist/index.html
+          test -f site/dist/lindera-license.txt
+          test -s site/dist/assets/lindera_wasm_bg-*.wasm
           test -z "$(find site/dist -type l -print -quit)"
-          test -z "$(find site/dist -type f ! -path 'site/dist/index.html' \
+          test -z "$(find site/dist -type f ! -path 'site/dist/index.html' ! -path 'site/dist/lindera-license.txt' \
             ! -path 'site/dist/assets/*.js' ! -path 'site/dist/assets/*.css' \
             ! -path 'site/dist/assets/ort-wasm-simd-threaded-*.mjs' \
             ! -path 'site/dist/assets/*.wasm' ! -path 'site/dist/data/articles.sqlite' \
